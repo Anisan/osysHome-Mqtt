@@ -6,6 +6,8 @@ from app.api.models import model_404, model_result
 from plugins.Mqtt.models.Mqtt import Topic
 from app.database import row2dict, session_scope
 from app.core.main.PluginsHelper import plugins
+from plugins.Mqtt.services import mqtt_client as mqtt_client_svc
+from plugins.Mqtt.services.json_tree import walk_attach_json_trees
 
 _api_ns = Namespace(name="MQTT", description="MQTT namespace", validate=True)
 
@@ -25,25 +27,33 @@ def get_mqtt_plugin():
 
 
 def build_topic_tree(topics_data):
+    """Дерево path; JSON разворачивается только при expand_json."""
     tree = {}
+    topics_by_path = {}
     for topic_rec in topics_data:
-        parts = topic_rec.path.split('/')
+        path = (topic_rec.path or "").strip()
+        if not path:
+            continue
+        topic_dict = row2dict(topic_rec, timezone="UTC")
+        topics_by_path[path] = topic_dict
+        parts = path.split("/")
         current_level = tree
-        
         for i, part in enumerate(parts):
             if part == "":
                 part = "/"
-            if i < len(parts) - 1:  # Если это не последняя часть
-                if part not in current_level:
-                    current_level[part] = {"children": {}}
+            if part not in current_level:
+                current_level[part] = {"children": {}}
+            if i < len(parts) - 1:
                 current_level = current_level[part]["children"]
-            else:  # Последняя часть — это листовой узел
-                if part not in current_level:
-                    current_level[part] = {"children": {}}
-                data = row2dict(topic_rec)
-                current_level[part].update(data)  # Добавляем данные
-                
+            else:
+                leaf = current_level[part]
+                existing_children = leaf.get("children") or {}
+                leaf.update(topic_dict)
+                leaf["children"] = existing_children
+
+    walk_attach_json_trees(tree, topics_by_path=topics_by_path)
     return tree
+
 
 @_api_ns.route("/topics", endpoint="mtqq_topics")
 class GetTopics(Resource):
@@ -52,10 +62,34 @@ class GetTopics(Resource):
     @_api_ns.doc(security="apikey")
     @_api_ns.response(200, "List tasks", response_result)
     def get(self):
+        q = (request.args.get("q") or "").strip()
         with session_scope() as session:
-            topics = session.query(Topic).all()
+            query = session.query(Topic)
+            if q:
+                query = query.filter(
+                    (Topic.title.contains(q))
+                    | (Topic.path.contains(q))
+                    | (Topic.linked_object.contains(q))
+                ).order_by(Topic.path).limit(5000)
+            topics = query.all()
             topic_tree = build_topic_tree(topics)
             return jsonify(topic_tree)
+
+
+@_api_ns.route("/topics/<int:topic_id>", endpoint="mqtt_topic_delete")
+class DeleteTopic(Resource):
+    @api_key_required
+    @handle_admin_required
+    @_api_ns.doc(security="apikey")
+    @_api_ns.response(200, "Delete result", response_result)
+    def delete(self, topic_id):
+        """Удалить MQTT-топик по id."""
+        from plugins.Mqtt.services.topic_service import delete_topic
+
+        deleted = delete_topic(int(topic_id))
+        if not deleted:
+            return {"status": "error", "message": f"Topic not found: {topic_id}"}, 404
+        return jsonify({"ok": True, "deleted": True, "topic_id": topic_id})
 
 
 @_api_ns.route("/status", endpoint="mqtt_status")
@@ -69,20 +103,21 @@ class GetStatus(Resource):
         plugin = get_mqtt_plugin()
         if plugin is None:
             return {"status": "error", "message": "MQTT plugin not found"}, 404
-        
+
         is_connected = False
         if plugin._client is not None:
             try:
                 is_connected = plugin._client.is_connected()
-            except:
+            except Exception:
                 is_connected = False
-        
+
         status_data = {
             "status": plugin._connection_status,
             "reconnect_attempts": plugin._reconnect_attempts,
-            "is_connected": is_connected
+            "is_connected": is_connected,
         }
-        
+        status_data.update(mqtt_client_svc.get_traffic_stats(plugin))
+
         return jsonify(status_data)
 
 
@@ -131,4 +166,3 @@ class PublishMessage(Resource):
             "path": topic_path,
             "topic_id": topic_id,
         })
-

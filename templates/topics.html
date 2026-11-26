@@ -1,34 +1,46 @@
 {% extends "layouts/module_admin.html" %}
+{% import 'macros/code_editor.html' as code_editor %}
 {% block breadcrumb %}
 <li class="breadcrumb-item"><a href="Mqtt">MQTT</a></li>
 {% endblock %}
 {% block module %}
-<div>
-    <div id="mqtt_app" data-refresh-text="{{ _('Refresh')}}" data-updated-text="{{ _('Updated')}}">
-        <div class="d-flex align-items-center">
-            <div class="btn btn-primary me-2 text-nowrap" @click="fetchTopics" :title="refreshButtonTitle">
+<div id="mqtt_app" v-cloak data-refresh-text="{{ _('Refresh')}}" data-updated-text="{{ _('Updated')}}" data-q="{{ q|default('', true) }}" data-publish-title="{{ _('Publish') }}" data-confirm-delete="{{ _('Are you sure? Please confirm.') }}" data-delete-failed="{{ _('Delete failed') }}">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <button type="button" class="btn btn-primary text-nowrap" @click="fetchTopics()" :title="refreshButtonTitle">
                 <span class="fas me-2" :class="refreshed ? 'fa-check' : (loading ? 'fa-rotate fa-spin' : 'fa-rotate')"></span>
                 [[ refreshButtonText ]]
+            </button>
+            <button type="button" class="btn btn-outline-primary text-nowrap" title="{{ _('Publish message') }}"
+                    onclick="openMqttPublishModal()">
+                <span class="fas fa-paper-plane me-2"></span>{{ _('Publish') }}
+            </button>
+            <a href="?op=add" class="btn btn-success text-nowrap" title="{{ _('Add topic') }}"><span class="fas fa-plus me-2"></span>{{ _('Add topic')}}</a>
+            <div class="form-check mb-0 ms-md-1">
+                <input class="form-check-input" type="checkbox" id="mqtt-only-linked" v-model="only_linked">
+                <label class="form-check-label text-nowrap" for="mqtt-only-linked">
+                {{ _('View only linked')}}
+                </label>
             </div>
-            <a href="?op=add" class="btn btn-success text-nowrap me-2" title="Add"><span class="fas fa-plus me-2"></span>{{ _('Add topic')}}</a>
-            <div class="me-2 d-flex align-items-center">
-                <span class="badge me-2" :class="connectionStatusClass" :title="connectionStatusText">
+            <div class="input-group" style="min-width: 12rem; flex: 1 1 12rem;">
+                <input type="text" class="form-control" placeholder="{{ _('Filter topics...')}}" v-model="filterText" aria-label="{{ _('Filter topics...')}}">
+                <button type="button" class="btn btn-outline-secondary" @click="clearFilter" title="{{ _('Clear') }}"><span class="fas fa-broom me-2"></span>{{ _('Clear')}}</button>
+            </div>
+            <a href="?op=reconnect" class="btn btn-outline-warning text-nowrap" title="{{ _('Reconnect')}}">
+                <span class="fas fa-plug me-2"></span>{{ _('Reconnect')}}
+            </a>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <span class="badge" :class="connectionStatusClass" :title="connectionStatusText">
                     <span class="fas me-1" :class="connectionStatusIcon"></span>
                     [[ connectionStatus ]]
                 </span>
-                <small v-if="reconnectAttempts > 0" class="text-muted">
+                <small v-if="reconnectAttempts > 0" class="text-muted text-nowrap">
                     ({{ _('Reconnect attempts')}}: [[ reconnectAttempts ]])
                 </small>
-            </div>
-            <span class="form-check me-2">
-                <input class="form-check-input" type="checkbox" v-model="only_linked">
-                <label class="form-check-label text-nowrap">
-                {{ _('View only linked')}}
-                </label>
-            </span>
-            <div class="input-group me-2">
-                <input type="text" class="form-control" placeholder="{{ _('Filter topics...')}}" v-model="filterText">
-                <button class="btn btn-outline-secondary" @click="clearFilter"><span class="fas fa-broom me-2"></span>{{ _('Clear')}}</button>
+                <small class="text-muted text-nowrap" :title="trafficStatsTitle">
+                    <span class="fas fa-arrow-down text-success me-1" title="{{ _('Received') }}"></span>[[ messagesReceived ]]
+                    <span class="fas fa-arrow-up text-primary ms-2 me-1" title="{{ _('Sent') }}"></span>[[ messagesSent ]]
+                    <span class="ms-2" title="{{ _('Average message rate') }}">~[[ avgRate ]] {{ _('msg/s') }}</span>
+                </small>
             </div>
             <button type="button" class="btn btn-primary text-nowrap" data-bs-toggle="modal" data-bs-target="#exampleModal">
                 <span class="fas fa-gear me-2"></span>
@@ -37,16 +49,59 @@
         </div>
         <tree-view :data="filteredData" :expanded-state="expandedState" @save-expanded-state="saveExpandedState"></tree-view>
     </div>
-</div>
 
 <link rel="stylesheet" href="/Mqtt/static/css/tree-view.css">
-  <!-- Vue.js и Axios -->
-  <script src="{{ config.ASSETS_ROOT }}/plugins/vue/vue@2.js"></script>
-  <script src="{{ config.ASSETS_ROOT }}/plugins/vue/axios.min.js"></script>
-  <script src="{{ config.ASSETS_ROOT }}/plugins/socket.io/socket.io.js"></script>
-  <script src="/Mqtt/static/js/tree-view.js"></script>
-  <!-- Основной JavaScript-файл -->
-  <script src="/Mqtt/static/js/main.js"></script>
+
+    <!-- Модальное окно публикации -->
+    <div class="modal fade" id="mqttPublishModal" tabindex="-1" aria-labelledby="mqttPublishModalLabel" aria-hidden="true"
+         data-topic-required="{{ _('Topic is required') }}"
+         data-published-text="{{ _('Message published') }}"
+         data-failed-text="{{ _('Publish failed') }}">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="mqttPublishModalLabel">{{ _('Publish message') }}</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="mqtt_publish_topic_id" value="">
+                    <div class="mb-3">
+                        <label class="form-label" for="mqtt_publish_topic">{{ _('Topic') }}</label>
+                        <input type="text" class="form-control font-monospace" id="mqtt_publish_topic"
+                               placeholder="home/room/device" autocomplete="off">
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-sm-4">
+                            <label class="form-label" for="mqtt_publish_qos">{{ _('QoS') }}</label>
+                            <select class="form-select" id="mqtt_publish_qos">
+                                <option value="0">0</option>
+                                <option value="1">1</option>
+                                <option value="2">2</option>
+                            </select>
+                        </div>
+                        <div class="col-sm-8 d-flex align-items-end">
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="checkbox" id="mqtt_publish_retain">
+                                <label class="form-check-label" for="mqtt_publish_retain">{{ _('Retain') }}</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="mb-1">
+                        <label class="form-label" for="mqtt_publish_payload">{{ _('Payload') }}</label>
+                    </div>
+                    {% set mqtt_publish_field = {'name': 'mqtt_publish_payload', 'data': ''} %}
+                    {{ code_editor.render_editor(mqtt_publish_field, 'json') }}
+                    <small id="mqtt_publish_status" class="d-block mt-2"></small>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _('Close') }}</button>
+                    <button type="button" class="btn btn-primary" id="mqtt_publish_submit">
+                        <span class="fas fa-paper-plane me-2"></span>{{ _('Publish') }}
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <!-- Модальное окно с настройками -->
     <div class="modal fade" id="exampleModal" tabindex="-1" aria-labelledby="exampleModalLabel" aria-hidden="true">
@@ -84,18 +139,29 @@
                         <label class="form-label">{{ _('Subscribe topics') }}</label>
                         {{ form.topic(class="form-control") }}
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label">{{ _('Auto add topics') }}</label>
-                        {{ form.auto_add(class="form-check-input") }}
+                    <div class="form-check">
+                        {{ form.auto_add(class="form-check-input", id=form.auto_add.id) }}
+                        <label class="form-check-label" for="{{ form.auto_add.id }}">{{ _('Auto add topics') }}</label>
                     </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ _('Close')}}</button>
-                    <button type="submit" class="btn btn-primary">{{ _('Submit')}}</button>
+                    <button type="submit" class="btn btn-primary">{{ _('Save')}}</button>
                 </div>
                 </form>
             </div>
         </div>
     </div>
+
+  <!-- Vue.js и Axios -->
+  <script src="{{ config.ASSETS_ROOT }}/plugins/vue/vue@2.js"></script>
+  <script src="{{ config.ASSETS_ROOT }}/plugins/vue/axios.min.js"></script>
+  <script src="{{ config.ASSETS_ROOT }}/plugins/socket.io/socket.io.js"></script>
+  <script src="/Mqtt/static/js/mqtt-value-modal.js"></script>
+  <script src="/Mqtt/static/js/mqtt-publish-modal.js"></script>
+  <script src="/Mqtt/static/js/mqtt-json-tree.js"></script>
+  <script src="/Mqtt/static/js/tree-view.js"></script>
+  <!-- Основной JavaScript-файл -->
+  <script src="/Mqtt/static/js/main.js"></script>
 
 {% endblock %}

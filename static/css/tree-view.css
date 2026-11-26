@@ -61,5 +61,36 @@
 }
 
 .tree-value{
-
+  display: inline-block;
+  max-width: min(28rem, 55vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.tree-value-clickable{
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.tree-json-badge{
+  cursor: pointer;
+}
+.tree-publish-btn{
+  line-height: 1;
+  color: var(--bs-primary);
+  vertical-align: baseline;
+}
+.tree-publish-btn:hover{
+  color: var(--bs-primary);
+  opacity: 0.8;
+}
+.tree-value-wrap{
+  min-width: 0;
+}
+.mqtt-json-pre{
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 70vh;
+  overflow: auto;
+  font-size: 0.85rem;
 }

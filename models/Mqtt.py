@@ -1,8 +1,14 @@
 
+from sqlalchemy import Index
+
 from app.database import Column, SurrogatePK, db
+
 
 class Topic(SurrogatePK, db.Model):
     __tablename__ = 'mqtt_topics'
+    __table_args__ = (
+        Index('ix_mqtt_topics_path', 'path'),
+    )
     title = Column(db.String(100))
     updated = Column(db.DateTime)
     value = Column(db.Text)
@@ -16,3 +22,6 @@ class Topic(SurrogatePK, db.Model):
     replace_list = Column(db.String(255))
     readonly = Column(db.Boolean, default=False)
     only_new_value = Column(db.Boolean, default=False)
+    ignore = Column(db.Boolean, default=False)
+    update_period = Column(db.Integer, default=0)
+    expand_json = Column(db.Boolean, default=False)

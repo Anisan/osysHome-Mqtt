@@ -22,6 +22,9 @@ _TOPIC_FIELDS = (
     "replace_list",
     "readonly",
     "only_new_value",
+    "ignore",
+    "update_period",
+    "expand_json",
     "value",
 )
 
@@ -40,6 +43,9 @@ def topic_to_dict(topic: Topic) -> Dict[str, Any]:
         "replace_list": topic.replace_list,
         "readonly": bool(topic.readonly),
         "only_new_value": bool(topic.only_new_value),
+        "ignore": bool(getattr(topic, "ignore", False)),
+        "update_period": int(getattr(topic, "update_period", 0) or 0),
+        "expand_json": bool(getattr(topic, "expand_json", False)),
         "value": topic.value,
         "updated": topic.updated.isoformat(sep=" ", timespec="seconds") if topic.updated else None,
     }
@@ -47,8 +53,17 @@ def topic_to_dict(topic: Topic) -> Dict[str, Any]:
 
 def apply_payload(topic: Topic, payload: Dict[str, Any]) -> None:
     for field in _TOPIC_FIELDS:
-        if field in payload:
-            setattr(topic, field, payload[field])
+        if field not in payload:
+            continue
+        value = payload[field]
+        if field == "update_period":
+            try:
+                value = max(0, int(value or 0))
+            except (TypeError, ValueError):
+                value = 0
+        elif field in ("ignore", "expand_json"):
+            value = bool(value)
+        setattr(topic, field, value)
     topic.updated = get_now_to_utc()
 
 
@@ -108,29 +123,50 @@ def save_topic(payload: Dict[str, Any], entity_id: Optional[int] = None) -> Tupl
 
     db.session.commit()
     db.session.refresh(topic)
-    _subscribe_topic_path(topic.path)
+    _sync_plugin_topic(topic, removed_id=None)
     return topic, None
 
 
-def _subscribe_topic_path(path: Optional[str]) -> None:
-    topic_path = str(path or "").strip()
-    if not topic_path:
-        return
+def _get_plugin_instance():
     try:
         from app.core.main.PluginsHelper import plugins
-        instance = plugins.get(PLUGIN_NAME, {}).get("instance")
-        if instance is not None and hasattr(instance, "subscribe_topic"):
-            instance.subscribe_topic(topic_path)
+        return plugins.get(PLUGIN_NAME, {}).get("instance")
+    except Exception:
+        return None
+
+
+def _sync_plugin_topic(topic: Topic, removed_id: Optional[int] = None) -> None:
+    """Обновить кэш и подписку после CRUD."""
+    instance = _get_plugin_instance()
+    if instance is None:
+        return
+    cache = getattr(instance, "topic_cache", None)
+    try:
+        if removed_id is not None and cache is not None:
+            cache.remove(removed_id)
+        elif topic is not None and cache is not None:
+            cache.upsert(topic)
     except Exception:
         pass
+    topic_path = str((topic.path if topic is not None else "") or "").strip()
+    if topic_path and hasattr(instance, "subscribe_topic"):
+        try:
+            from plugins.Mqtt.services import mqtt_client
+            if mqtt_client.path_covered_by_config(instance, topic_path):
+                return
+            instance.subscribe_topic(topic_path)
+        except Exception:
+            pass
 
 
 def delete_topic(entity_id: int) -> bool:
     topic = Topic.query.get(entity_id)
     if topic is None:
         return False
+    topic_id = int(topic.id)
     if topic.linked_property:
         remove_property_link(PLUGIN_NAME, topic.linked_object, topic.linked_property)
     db.session.delete(topic)
     db.session.commit()
+    _sync_plugin_topic(None, removed_id=topic_id)
     return True

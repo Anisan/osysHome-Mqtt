@@ -1,67 +1,199 @@
 {% extends "layouts/module_admin.html" %}
 {% from "macros/select.html" import render_linked_select %}
 
-{% block title %} Topic {% endblock %} 
+{% block title %}{{ form.title.data or _('Topic') }}{% endblock %}
 
 {% block breadcrumb %}
 <li class="breadcrumb-item"><a href="Mqtt">MQTT</a></li>
-<li class="breadcrumb-item">{{form.title.data}}</li>
+<li class="breadcrumb-item active" aria-current="page">{{ form.title.data or _('New topic') }}</li>
 {% endblock %}
 
 {% block module %}
-
 {% if form.errors %}
-    <ul>
+<div class="alert alert-warning rounded-3 border-0 shadow-sm mb-3" role="alert">
+    <ul class="mb-0 ps-3">
     {% for field, errors in form.errors.items() %}
         {% for error in errors %}
-            <li>{{field}}: {{ error }}</li>
+            <li><strong>{{ field }}</strong>: {{ error }}</li>
         {% endfor %}
     {% endfor %}
     </ul>
+</div>
 {% endif %}
-<h2>{{form.title.data}}</h2>
+
+<div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
+    <div class="min-w-0">
+        <h1 class="h5 fw-semibold mb-0 text-body text-truncate">{{ form.title.data or _('New topic') }}</h1>
+        {% if form.path.data %}
+        <p class="text-body-secondary small mb-0 font-monospace text-break">{{ form.path.data }}</p>
+        {% endif %}
+    </div>
+    <a href="Mqtt" class="btn btn-outline-secondary btn-sm rounded-3">{{ _('Back to list') }}</a>
+</div>
 
 <form method="POST">
     {{ form.hidden_tag() }}
-    <div>
-        <label class="form-label">{{ _('Name') }}</label>
-        {{ form.title(class="form-control") }}
-    </div>
-    <div>
-        <label class="form-label">{{ _('Path') }}</label>
-        {{ form.path(class="form-control") }}
-    </div>
-    <div>
-        <label class="form-label">{{ _('Path write') }}</label>
-        {{ form.path_write(class="form-control") }}
-    </div>
-    {{ render_linked_select(form.linked_object, form.linked_property, form.linked_method) }}
-    <div>
-        <label class="form-label">{{ _('Only new value') }}</label>
-        {{ form.only_new_value(class="form-check-input") }}
-    </div>
-    <div>
-        <label class="form-label">{{ _('Readonly') }}</label>
-        {{ form.readonly(class="form-check-input") }}
-    </div>
-    <div>
-        {{ form.qos.label(class="form-label me-3") }}
-        {% for choice in form.qos %}
-        <div class="form-check form-check-inline">
-            {{ choice(class="form-check-input") }}
-            <label class="form-check-label" for="{{ choice.id }}">{{ choice.label }}</label>
+
+    <div class="row g-3 mb-3">
+        <div class="col-lg-8">
+            <div class="card border border-secondary border-opacity-25 rounded-3 shadow-sm h-100">
+                <div class="card-header bg-body border-secondary border-opacity-25 py-2 px-3">
+                    <h2 class="h6 fw-semibold mb-0 text-body">{{ _('Topic') }}</h2>
+                </div>
+                <div class="card-body p-3">
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label class="form-label mb-1" for="{{ form.title.id }}">{{ _('Name') }}</label>
+                            {{ form.title(class="form-control form-control-sm", id=form.title.id) }}
+                            <div class="form-text">{{ _('Friendly name shown in the MQTT topic tree') }}</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label mb-1" for="{{ form.path.id }}">{{ _('Path') }}</label>
+                            {{ form.path(class="form-control form-control-sm font-monospace", id=form.path.id, placeholder="home/room/sensor") }}
+                            <div class="form-text">{{ _('MQTT topic path to subscribe') }}</div>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label mb-1" for="{{ form.path_write.id }}">{{ _('Path write') }}</label>
+                            {{ form.path_write(class="form-control form-control-sm font-monospace", id=form.path_write.id, placeholder=_('Optional write topic')) }}
+                            <div class="form-text">{{ _('Leave empty to publish to the same path') }}</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
-        {% endfor %}
+        <div class="col-lg-4">
+            <div class="card border border-secondary border-opacity-25 rounded-3 shadow-sm h-100">
+                <div class="card-header bg-body border-secondary border-opacity-25 py-2 px-3">
+                    <h2 class="h6 fw-semibold mb-0 text-body">{{ _('Last value') }}</h2>
+                </div>
+                <div class="card-body p-3">
+                    {% if topic_value %}
+                    <code id="mqtt-last-value-preview" class="d-block text-break small mb-2">{% if topic_value_mapped is not none and topic_value_raw is not none %}{{ topic_value_raw[:80] }}{% if topic_value_raw|length > 80 %}…{% endif %} → {{ topic_value_mapped }}{% else %}{{ topic_value[:120] }}{% if topic_value|length > 120 %}…{% endif %}{% endif %}</code>
+                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-3" id="mqtt-show-json-btn">{{ _('Show JSON') }}</button>
+                    {% else %}
+                    <p class="text-body-secondary small mb-0">{{ _('No value received yet') }}</p>
+                    {% endif %}
+                    <div class="form-text mt-2 mb-0">{{ _('Most recent payload received on this topic') }}</div>
+                </div>
+            </div>
+        </div>
     </div>
-    <div>
-        {{ form.retain.label(class="form-label  me-2") }}
-        {{ form.retain(class="form-check-input") }}
+
+    <div class="card border border-secondary border-opacity-25 rounded-3 shadow-sm mb-3">
+        <div class="card-header bg-body border-secondary border-opacity-25 py-2 px-3">
+            <h2 class="h6 fw-semibold mb-0 text-body">{{ _('Binding') }}</h2>
+        </div>
+        <div class="card-body p-3">
+            {{ render_linked_select(
+                form.linked_object,
+                form.linked_property,
+                form.linked_method,
+                horizontal=True,
+                help_object=_('Object that receives values from this topic'),
+                help_property=_('Property updated on incoming MQTT messages'),
+                help_method=_('Method called when a message arrives')
+            ) }}
+        </div>
     </div>
-    <div class="mb-2">
-        <label class="form-label">{{ _('Replace list') }}</label>
-        {{ form.replace_list(class="form-control") }}
+
+    <div class="row g-3 mb-3">
+        <div class="col-md-6">
+            <div class="card border border-secondary border-opacity-25 rounded-3 shadow-sm h-100">
+                <div class="card-header bg-body border-secondary border-opacity-25 py-2 px-3">
+                    <h2 class="h6 fw-semibold mb-0 text-body">{{ _('Behavior') }}</h2>
+                </div>
+                <div class="card-body p-3">
+                    <div class="d-flex flex-column gap-2">
+                        <div>
+                            <div class="form-check mb-0">
+                                {{ form.only_new_value(class="form-check-input", id=form.only_new_value.id) }}
+                                <label class="form-check-label" for="{{ form.only_new_value.id }}">{{ _('Only new value') }}</label>
+                            </div>
+                            <div class="form-text ms-4">{{ _('Skip updates if the payload is unchanged') }}</div>
+                        </div>
+                        <div>
+                            <div class="form-check mb-0">
+                                {{ form.readonly(class="form-check-input", id=form.readonly.id) }}
+                                <label class="form-check-label" for="{{ form.readonly.id }}">{{ _('Readonly') }}</label>
+                            </div>
+                            <div class="form-text ms-4">{{ _('Do not publish to MQTT when the linked property changes') }}</div>
+                        </div>
+                        <div>
+                            <div class="form-check mb-0">
+                                {{ form.ignore(class="form-check-input", id=form.ignore.id) }}
+                                <label class="form-check-label" for="{{ form.ignore.id }}">{{ _('Ignore') }}</label>
+                            </div>
+                            <div class="form-text ms-4">{{ _('Skip inbound processing for this topic') }}</div>
+                        </div>
+                        <div>
+                            <div class="form-check mb-0">
+                                {{ form.expand_json(class="form-check-input", id=form.expand_json.id) }}
+                                <label class="form-check-label" for="{{ form.expand_json.id }}">{{ _('Expand JSON') }}</label>
+                            </div>
+                            <div class="form-text ms-4">{{ _('Show JSON fields as tree children in admin') }}</div>
+                        </div>
+                        <div>
+                            <label class="form-label mb-1" for="{{ form.update_period.id }}">{{ _('Update period') }}</label>
+                            {{ form.update_period(class="form-control form-control-sm", id=form.update_period.id, type="number", min="0", step="1") }}
+                            <div class="form-text">{{ _('Minimum update interval, seconds (0 = no limit)') }}</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="card border border-secondary border-opacity-25 rounded-3 shadow-sm h-100">
+                <div class="card-header bg-body border-secondary border-opacity-25 py-2 px-3">
+                    <h2 class="h6 fw-semibold mb-0 text-body">{{ _('Publish') }}</h2>
+                </div>
+                <div class="card-body p-3">
+                    <div class="mb-2">
+                        <div class="form-label mb-1">{{ form.qos.label.text }}</div>
+                        {% for choice in form.qos %}
+                        <div class="form-check form-check-inline mb-0">
+                            {{ choice(class="form-check-input") }}
+                            <label class="form-check-label" for="{{ choice.id }}">{{ choice.label.text }}</label>
+                        </div>
+                        {% endfor %}
+                        <div class="form-text">{{ _('Delivery guarantee for published messages (0, 1 or 2)') }}</div>
+                    </div>
+                    <div class="mb-3">
+                        <div class="form-check mb-0">
+                            {{ form.retain(class="form-check-input", id=form.retain.id) }}
+                            <label class="form-check-label" for="{{ form.retain.id }}">{{ form.retain.label.text }}</label>
+                        </div>
+                        <div class="form-text ms-4">{{ _('Broker stores the last message for new subscribers') }}</div>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label mb-1" for="{{ form.replace_list.id }}">{{ _('Replace list') }}</label>
+                        {{ form.replace_list(class="form-control form-control-sm", id=form.replace_list.id, placeholder="old=new,0=off,1=on") }}
+                        <div class="form-text">{{ _('Transform values before processing, e.g. 0=off,1=on') }}</div>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
-    <button type="submit" name="form_submit" class="btn btn-primary">{{ _('Submit')}}</button>
-    <a href="Mqtt" class="btn btn-secondary">{{ _('Cancel')}}</a>
+
+    <div class="d-flex flex-wrap gap-2 pt-1">
+        <button type="submit" name="form_submit" class="btn btn-primary rounded-3">{{ _('Save') }}</button>
+        <a href="Mqtt" class="btn btn-outline-secondary rounded-3">{{ _('Cancel') }}</a>
+    </div>
 </form>
+
+<script src="/Mqtt/static/js/mqtt-value-modal.js"></script>
+{% if topic_value %}
+<script>
+(function() {
+    var btn = document.getElementById('mqtt-show-json-btn');
+    if (!btn) return;
+    var raw = {{ topic_value|tojson }};
+    var title = {{ (topic_path or form.path.data or 'MQTT')|tojson }};
+    btn.addEventListener('click', function() {
+        if (window.openMqttValueModal) {
+            window.openMqttValueModal(title, raw);
+        }
+    });
+})();
+</script>
+{% endif %}
 {% endblock %}

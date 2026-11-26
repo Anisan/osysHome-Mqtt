@@ -37,6 +37,9 @@ _TOPIC_WRITABLE_FIELDS = (
     "replace_list",
     "readonly",
     "only_new_value",
+    "ignore",
+    "update_period",
+    "expand_json",
 )
 
 _REPLACE_LIST_PAIR_RE = re.compile(r"^[^=]+=.+$")
@@ -128,7 +131,7 @@ def mcp_capabilities() -> dict:
             "Setting 'value' via upsert does not publish to MQTT and does not update linked properties.",
             "Use publish_message for one-off publishes; use property binding for bidirectional sync.",
             "Prefer osys_bind_device over manual upsert plus manage_property_links.",
-            "Upsert without entity_id updates an existing topic with the same path (no duplicates).",
+            "Upsert without entity_id updates an existing topic with the same path.",
             "Check get_connection_status before changing broker config or publishing.",
             "replace_list maps MQTT payload strings to linked property values (comma-separated key=value pairs).",
             "Use replace_list when MQTT sends text but linked property type is int/float/bool "
@@ -136,6 +139,9 @@ def mcp_capabilities() -> dict:
             "and reversed on outbound publish.",
             "If setProperty fails with int()/float() conversion errors, inspect linked property type "
             "and add or fix replace_list on the topic entity.",
+            "ignore=true skips inbound processing (noisy map-data / bridge dumps).",
+            "update_period is minimum seconds between inbound updates for this row (0=unlimited).",
+            "expand_json=true shows JSON object fields as tree children in Mqtt admin UI.",
         ],
         "collections": [
             {
@@ -150,7 +156,8 @@ def mcp_capabilities() -> dict:
                 "description": (
                     "MQTT topic bindings. path = subscribe/read topic; "
                     "path_write = publish topic when linked property changes. "
-                    "Use replace_list to convert MQTT strings to property types."
+                    "ignore skips inbound; update_period rate-limits noisy sensors; "
+                    "expand_json expands JSON into admin tree children."
                 ),
             }
         ],
@@ -275,6 +282,19 @@ def mcp_entity_schema(collection: str) -> dict:
             "only_new_value": {
                 "type": "boolean",
                 "description": "Ignore duplicate inbound values",
+            },
+            "ignore": {
+                "type": "boolean",
+                "description": "Skip inbound processing for this topic (noisy binary/JSON dumps)",
+            },
+            "update_period": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Minimum seconds between inbound updates (0 = no limit)",
+            },
+            "expand_json": {
+                "type": "boolean",
+                "description": "Expand JSON payload into tree children in Mqtt admin UI",
             },
             "value": {
                 "type": "string",
@@ -434,7 +454,9 @@ def mcp_invoke(operation: str, params: dict = None) -> dict:
                 is_connected = client.is_connected()
             except Exception:
                 is_connected = False
-        return {
+        from plugins.Mqtt.services import mqtt_client as mqtt_client_svc
+
+        result = {
             "ok": True,
             "operation": operation,
             "status": getattr(instance, "_connection_status", "unknown"),
@@ -443,6 +465,8 @@ def mcp_invoke(operation: str, params: dict = None) -> dict:
             "host": (instance.config.get("host") or "").strip(),
             "port": instance.config.get("port", 1883),
         }
+        result.update(mqtt_client_svc.get_traffic_stats(instance))
+        return result
     if operation == "reconnect":
         instance = _plugin_instance()
         if instance is None:
@@ -517,6 +541,9 @@ def mcp_entity_revision(collection: str, entity_id) -> str:
             "retain",
             "readonly",
             "only_new_value",
+            "ignore",
+            "update_period",
+            "expand_json",
             "value",
         ],
     )
